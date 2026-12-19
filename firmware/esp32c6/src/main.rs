@@ -162,9 +162,14 @@ fn main() -> Result<()> {
     );
 
     // ── Wi-Fi ─────────────────────────────────────────────────────────────────
-    // `_wifi` must remain alive for the duration of the program to keep the
+    // `wifi` must remain alive for the duration of the program to keep the
     // Wi-Fi interface active.
-    let _wifi = wifi::connect(peripherals.modem, sysloop, nvs, &cfg.wifi)?;
+    indicators.set_status(
+        DeviceRuntimeStatus::WifiConnecting,
+        PlantHealthSignal::Unknown,
+        uptime_clock.now_ms(),
+    )?;
+    let mut wifi = wifi::connect(peripherals.modem, sysloop, nvs, &cfg.wifi)?;
 
     if cfg.ota.auto_apply_on_boot {
         if let Some(url) = cfg.ota.firmware_url {
@@ -252,6 +257,19 @@ fn main() -> Result<()> {
 
     info!("Entering main loop");
     loop {
+
+        // * Check for connection status on WiFi and MQTT, reconnect if possible.
+        if 
+            wifi.is_connected().is_err() ||
+            wifi.is_connected().is_ok_and(|f| f == false)
+        {
+            warn!("WiFi connection lost; reconnecting...");
+            match wifi.connect() {
+                Ok(()) => info!("...connected!"),
+                Err(e) => error!("...failed! Why: {:?}", e)
+            }
+        }
+
         for runtime in &mut sensors {
             runtime.poll_and_publish_state(&mut mqtt, &uptime_clock);
         }

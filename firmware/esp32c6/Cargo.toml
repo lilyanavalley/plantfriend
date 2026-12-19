@@ -10,6 +10,11 @@ license = "MIT"
 name = "esp32c6"
 harness = false
 
+[profile.dev]
+debug = true
+opt-level = 0
+
+
 [features]
 default = ["std", "esp-idf-svc/native"]
 
