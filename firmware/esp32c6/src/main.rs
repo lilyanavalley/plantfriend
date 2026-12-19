@@ -186,14 +186,6 @@ fn main() -> Result<()> {
     // ── MQTT ──────────────────────────────────────────────────────────────────
     let mut mqtt = MqttManager::connect(&cfg)?;
 
-    // Give the broker a moment to process the connection before publishing.
-    std::thread::sleep(Duration::from_millis(500));
-
-    // Publish HA auto-discovery so the entity appears in Home Assistant.
-    mqtt.publish_discovery()?;
-    // Announce the device as online.
-    mqtt.publish_online()?;
-
     // ── Main event loop ───────────────────────────────────────────────────────
     let heartbeat_interval_ms = if cfg.publish.interval_ms > 0 {
         Some(cfg.publish.interval_ms)
@@ -272,6 +264,10 @@ fn main() -> Result<()> {
 
         for runtime in &mut sensors {
             runtime.poll_and_publish_state(&mut mqtt, &uptime_clock);
+        }
+
+        if let Err(e) = mqtt.poll_connection() {
+            warn!("Failed to restore MQTT publications; will retry: {e}");
         }
 
         // Yield to the ESP-IDF scheduler; prevents starving the Wi-Fi/MQTT stack.
