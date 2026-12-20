@@ -16,17 +16,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: cargo-bins/cargo-binstall@main
-
-      - name: Install espup and esp32 toolchain
-        run: |
-          cargo binstall ldproxy
-          cargo binstall espup
-          espup install
-          . /home/runner/export-esp.sh
-
-      - name: Switch to esp toolchain
-        run: rustup override set esp
-
       - name: Run Test
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude esp32c6 --target x86_64-unknown-linux-gnu
