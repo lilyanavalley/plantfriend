@@ -22,6 +22,9 @@ use plantfriend_core::mqtt::{
 };
 use plantfriend_core::sensors::{LiquidState, MqttState};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::config::{Config, TlsConfig};
 
@@ -33,12 +36,16 @@ pub struct MqttManager {
     availability_topic: String,
     sensors: BTreeMap<String, SensorPublishBinding>,
     discovery_messages: Vec<(String, String)>,
+    connection: Arc<AtomicUsize>,
+    restored_connection: usize,
+    retry_restore_after: Option<(usize, Instant)>,
 }
 
 #[derive(Debug, Clone)]
 struct SensorPublishBinding {
     mqtt_enabled: bool,
     state_topic: Option<String>,
+    latest_state: Option<&'static str>,
 }
 
 impl MqttManager {
@@ -69,6 +76,7 @@ impl MqttManager {
                 retain: true,
             }),
             keep_alive_interval: Some(std::time::Duration::from_secs(30)),
+            reconnect_timeout: Some(Duration::from_secs(10)),
             ..Default::default()
         };
 
@@ -80,10 +88,21 @@ impl MqttManager {
         // ── Connect ───────────────────────────────────────────────────────────
         info!("Connecting to MQTT broker: {}", mc.broker_uri);
 
+        // The low bit denotes a connected client; each connection has a new
+        // generation, even if a disconnect and reconnect occur between polls.
+        let connection = Arc::new(AtomicUsize::new(0));
+        let event_connection = Arc::clone(&connection);
         let client = EspMqttClient::new_cb(mc.broker_uri, &mqtt_cfg, move |event| {
             match event.payload() {
-                EventPayload::Connected(_) => info!("MQTT connected"),
-                EventPayload::Disconnected => warn!("MQTT disconnected"),
+                EventPayload::Connected(_) => {
+                    event_connection.fetch_add(2, Ordering::SeqCst);
+                    event_connection.fetch_or(1, Ordering::SeqCst);
+                    info!("MQTT connected");
+                }
+                EventPayload::Disconnected => {
+                    event_connection.fetch_and(!1, Ordering::SeqCst);
+                    warn!("MQTT disconnected; automatic reconnect is enabled");
+                }
                 EventPayload::Error(e) => error!("MQTT error: {:?}", e),
                 _ => {}
             }
@@ -109,6 +128,7 @@ impl MqttManager {
                 SensorPublishBinding {
                     mqtt_enabled: spec.outputs.mqtt,
                     state_topic: state_topic.clone(),
+                    latest_state: None,
                 },
             );
 
@@ -164,7 +184,50 @@ impl MqttManager {
             availability_topic,
             sensors,
             discovery_messages,
+            connection,
+            restored_connection: 0,
+            retry_restore_after: None,
         })
+    }
+
+    /// Restore retained discovery and availability, plus current sensor states,
+    /// after every successful connection.
+    pub fn poll_connection(&mut self) -> Result<()> {
+        let connection = self.connection.load(Ordering::SeqCst);
+        if connection & 1 == 0 || connection == self.restored_connection {
+            return Ok(());
+        }
+
+        if let Some((generation, retry_at)) = self.retry_restore_after {
+            if generation == connection && Instant::now() < retry_at {
+                return Ok(());
+            }
+        }
+
+        let result = self.restore_connection();
+        match result {
+            Ok(()) => {
+                self.restored_connection = connection;
+                self.retry_restore_after = None;
+                Ok(())
+            }
+            Err(error) => {
+                self.retry_restore_after =
+                    Some((connection, Instant::now() + Duration::from_secs(5)));
+                Err(error)
+            }
+        }
+    }
+
+    fn restore_connection(&mut self) -> Result<()> {
+        self.publish_discovery()?;
+        for binding in self.sensors.values() {
+            if let (Some(topic), Some(state)) = (&binding.state_topic, binding.latest_state) {
+                self.client
+                    .enqueue(topic, QoS::AtLeastOnce, false, state.as_bytes())?;
+            }
+        }
+        self.publish_online()
     }
 
     /// Publish all Home Assistant MQTT discovery payloads (retained).
@@ -198,7 +261,7 @@ impl MqttManager {
     where
         S: MqttState,
     {
-        let Some(binding) = self.sensors.get(sensor_id) else {
+        let Some(binding) = self.sensors.get_mut(sensor_id) else {
             bail!("Unknown sensor id '{}': cannot publish state", sensor_id);
         };
 
@@ -214,13 +277,21 @@ impl MqttManager {
         };
 
         let payload_state = state.as_mqtt_state();
+        binding.latest_state = Some(payload_state);
+        let connection = self.connection.load(Ordering::SeqCst);
+        if connection & 1 == 0 || connection != self.restored_connection {
+            return Ok(());
+        }
+
         let payload = payload_state.as_bytes();
         info!(
             "Publishing sensor '{}' state '{}' → {}",
             sensor_id, payload_state, topic
         );
-        self.client
-            .enqueue(topic, QoS::AtLeastOnce, false, payload)?;
+        if let Err(error) = self.client.enqueue(topic, QoS::AtLeastOnce, false, payload) {
+            self.restored_connection = 0;
+            return Err(error.into());
+        }
         Ok(())
     }
 

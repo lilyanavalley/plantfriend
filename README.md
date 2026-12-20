@@ -38,6 +38,7 @@ Features:
 - digital capacitive liquid-level sensing
 - optional OTA on boot
 - MQTT 3.1.1 / MQTT 5 publishing
+- automatic MQTT reconnection and restoration of availability and sensor states
 - TLS / mTLS MQTT support
 - Home Assistant MQTT auto-discovery
 

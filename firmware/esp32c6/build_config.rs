@@ -1,5 +1,5 @@
-use std::collections::BTreeSet;
 
+use std::collections::BTreeSet;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
