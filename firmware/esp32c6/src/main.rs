@@ -145,6 +145,7 @@ impl MonotonicClock for UptimeClock {
 }
 
 fn main() -> Result<()> {
+
     // ── ESP-IDF initialisation ────────────────────────────────────────────────
     esp_idf_svc::sys::link_patches();
     EspLogger::initialize_default();
@@ -164,11 +165,6 @@ fn main() -> Result<()> {
     // ── Wi-Fi ─────────────────────────────────────────────────────────────────
     // `wifi` must remain alive for the duration of the program to keep the
     // Wi-Fi interface active.
-    indicators.set_status(
-        DeviceRuntimeStatus::WifiConnecting,
-        PlantHealthSignal::Unknown,
-        uptime_clock.now_ms(),
-    )?;
     let mut wifi = wifi::connect(peripherals.modem, sysloop, nvs, &cfg.wifi)?;
 
     if cfg.ota.auto_apply_on_boot {
@@ -273,4 +269,5 @@ fn main() -> Result<()> {
         // Yield to the ESP-IDF scheduler; prevents starving the Wi-Fi/MQTT stack.
         std::thread::sleep(Duration::from_millis(10));
     }
+    
 }
