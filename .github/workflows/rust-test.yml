@@ -16,13 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ldproxy
-        run: sudo apt install -y ldproxy
-
       - uses: cargo-bins/cargo-binstall@main
 
       - name: Install espup and esp32 toolchain
         run: |
+          cargo binstall ldproxy
           cargo binstall espup
           espup install
           . /home/runner/export-esp.sh
